@@ -16,9 +16,11 @@ On macOS, a Unisoc device in download mode enumerates as a **CDC-ACM serial gadg
 VID 0x1782 / PID 0x4d00   "Sprd Gadget Serial"
 ```
 
-Apple's `AppleUSBACM` kernel driver claims the CDC interface first. A stock `spd_dump` linked against libusb then gets `LIBUSB_ERROR_TIMEOUT` / `LIBUSB_ERROR_NOT_SUPPORTED` on every `libusb_control_transfer`, and the device is unreachable.
+Apple's `AppleUSBACM` kernel driver claims the CDC interface first, so a naive libusb build gets `LIBUSB_ERROR_TIMEOUT` / `LIBUSB_ERROR_NOT_SUPPORTED` on every `libusb_control_transfer` and the device is unreachable.
 
-This binary is built so that the **IOKit `IOServiceAuthorize` path is used to claim/exclude the device before libusb opens it**, which bypasses the `AppleUSBACM` grab and lets control transfers through. libusb is statically linked, so there is no dylib to ship or `DYLD_*` juggling.
+This binary is built against **libusb 1.0.27**, whose Darwin backend includes USB device **capture / kernel-driver detach** (`libusb_detach_kernel_driver`, `darwin_capture_claim_interface`). That path takes the interface away from `AppleUSBACM` instead of silently failing. On modern macOS it requires **root privilege** (or the `com.apple.vm.device-access` entitlement), so **run it with `sudo`** unless the binary is entitled.
+
+libusb is statically linked, so there is no dylib to ship and no `DYLD_*` juggling.
 
 Verified working on:
 
@@ -41,13 +43,14 @@ That's it — one self-contained binary. No dylibs, no Homebrew libusb, no extra
 | Property | Value |
 |---|---|
 | Format | Mach-O universal (x86_64 + arm64) |
-| Size | 526 KiB |
-| SHA-256 | `0ffec1167ad73e4e75596c0a0f21d6c87817898f838a2b4d4123afed8d795357` |
-| libusb | statically linked (102 `libusb_*` symbols in-binary) |
+| Size | 527 KiB |
+| SHA-256 | `8ecca8fe217fc88c88ea0a59b2c8228861db2e18ba4b8c902300a2e2d329317e` |
+| libusb | statically linked, v1.0.27 (102 `libusb_*` symbols in-binary) |
 | Signing | ad-hoc (`codesign -s -`), required on Apple Silicon |
+| Privileges | root (`sudo`) or `com.apple.vm.device-access` entitlement, to detach `AppleUSBACM` |
 | Upstream base | TomKing062/spreadtrum_flash, `GIT_VER` / `GIT_SHA1` stamped at build time (`ver:232, sha1:5da19929…`) |
 
-> The binary is ad-hoc signed **after** linking. An unsigned universal Mach-O built from upstream source is killed by the kernel (`SIGKILL`, exit 137) on Apple Silicon the moment it runs. If you rebuild it yourself, you must re-sign it.
+> The binary is ad-hoc signed **after** linking. An unsigned universal Mach-O built from upstream source is killed by the kernel (`SIGKILL`, exit 137) on Apple Silicon the moment it runs. Signing changes the SHA-256, so the hash above is the signed artifact; if you rebuild and re-sign, yours will differ. If you rebuild it yourself, you must re-sign it.
 
 ---
 
@@ -58,7 +61,7 @@ chmod +x spd_dump_mac
 xattr -d com.apple.quarantine spd_dump_mac 2>/dev/null || true
 
 # confirm it runs and is waiting for a device
-./spd_dump_mac
+sudo ./spd_dump_mac
 #   ver:232, sha1:5da19929d60296ed8ba69d28a67b1bb234607320
 #   Waiting for dl_diag connection (30s)
 #   libusb_open_device failed        <-- expected with nothing plugged in
@@ -68,12 +71,12 @@ Typical flow (put the device into download mode first, then run):
 
 ```bash
 # 1) handshake + dump the whole partition table
-./spd_dump_mac --wait 300 --kickto 2 \
+sudo ./spd_dump_mac --wait 300 --kickto 2 \
     fdl fdl1-dl.bin 0x5500 fdl fdl2-dl.bin 0x9efffe00 \
     exec partition_list reset
 
 # 2) one-shot raw dump of everything (userdata asks for an interactive "YES")
-./spd_dump_mac --wait 300 --kickto 2 exec path ./backup r all_lite reset
+sudo ./spd_dump_mac --wait 300 --kickto 2 exec path ./backup r all_lite reset
 ```
 
 `--kickto 2` selects the `boot_diag -> dl_diag` route used by this device family. If your device does not answer on that route, `--kick 2` / plain `--kick` may be needed — see the upstream README for the full option set.
@@ -83,7 +86,7 @@ Typical flow (put the device into download mode first, then run):
 `write_parts <dir>` writes a whole directory of images back:
 
 ```bash
-./spd_dump_mac --wait 300 --kickto 2 exec blk_size 65535 write_parts ./backup reset
+sudo ./spd_dump_mac --wait 300 --kickto 2 exec blk_size 65535 write_parts ./backup reset
 ```
 
 Upstream semantics worth knowing before you trust it with a brick:
