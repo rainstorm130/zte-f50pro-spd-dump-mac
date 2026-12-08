@@ -18,7 +18,7 @@ VID 0x1782 / PID 0x4d00   "Sprd Gadget Serial"
 
 Apple's `AppleUSBACM` kernel driver claims the CDC interface first, so a naive libusb build gets `LIBUSB_ERROR_TIMEOUT` / `LIBUSB_ERROR_NOT_SUPPORTED` on every `libusb_control_transfer` and the device is unreachable.
 
-This binary is built against **libusb 1.0.27**, whose Darwin backend includes USB device **capture / kernel-driver detach** (`libusb_detach_kernel_driver`, `darwin_capture_claim_interface`). That path takes the interface away from `AppleUSBACM` instead of silently failing. On modern macOS it requires **root privilege** (or the `com.apple.vm.device-access` entitlement), so **run it with `sudo`** unless the binary is entitled.
+This binary is built against **libusb 1.0.30**, whose Darwin backend includes USB device **capture / kernel-driver detach** (`libusb_detach_kernel_driver`, `darwin_capture_claim_interface`). That path takes the interface away from `AppleUSBACM` instead of silently failing. On modern macOS it requires **root privilege** (or the `com.apple.vm.device-access` entitlement), so **run it with `sudo`** unless the binary is entitled.
 
 libusb is statically linked, so there is no dylib to ship and no `DYLD_*` juggling.
 
@@ -33,10 +33,12 @@ Verified working on:
 
 ```
 spd_dump_mac        Universal Mach-O (x86_64 + arm64), ad-hoc signed
+build_mac.sh        One-command reproducible build (fetches libusb, builds, signs)
+src/                Unmodified upstream source (pinned commit) + build notes
 README.md           This file
 ```
 
-That's it — one self-contained binary. No dylibs, no Homebrew libusb, no extra frameworks required at runtime (it links only `libxml2` and system frameworks that ship with macOS).
+One self-contained binary at runtime: no dylibs, no Homebrew libusb, no extra frameworks (it links only `libxml2` and system frameworks that ship with macOS).
 
 ### Binary facts
 
@@ -45,12 +47,20 @@ That's it — one self-contained binary. No dylibs, no Homebrew libusb, no extra
 | Format | Mach-O universal (x86_64 + arm64) |
 | Size | 527 KiB |
 | SHA-256 | `8ecca8fe217fc88c88ea0a59b2c8228861db2e18ba4b8c902300a2e2d329317e` |
-| libusb | statically linked, v1.0.27 (102 `libusb_*` symbols in-binary) |
+| libusb | statically linked, **v1.0.30** (proven by API fingerprinting, see `src/BUILD_NOTES.md`) |
+| Upstream source | TomKing062/spreadtrum_flash @ `5da19929`, **zero source patches** |
 | Signing | ad-hoc (`codesign -s -`), required on Apple Silicon |
 | Privileges | root (`sudo`) or `com.apple.vm.device-access` entitlement, to detach `AppleUSBACM` |
-| Upstream base | TomKing062/spreadtrum_flash, `GIT_VER` / `GIT_SHA1` stamped at build time (`ver:232, sha1:5da19929…`) |
 
 > The binary is ad-hoc signed **after** linking. An unsigned universal Mach-O built from upstream source is killed by the kernel (`SIGKILL`, exit 137) on Apple Silicon the moment it runs. Signing changes the SHA-256, so the hash above is the signed artifact; if you rebuild and re-sign, yours will differ. If you rebuild it yourself, you must re-sign it.
+
+## Build from source
+
+```bash
+./build_mac.sh
+```
+
+That fetches libusb 1.0.30, builds it static for both architectures, compiles the pinned upstream source universal, ad-hoc signs, and smoke-tests. Verified: the output's exported symbol table (both slices) is **identical** to the shipped binary. Details, per-file SHA-256s, and the manual step-by-step are in [`src/BUILD_NOTES.md`](src/BUILD_NOTES.md).
 
 ---
 

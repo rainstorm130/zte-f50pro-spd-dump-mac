@@ -1,0 +1,5 @@
+_build/
+*.o
+*.a
+GITVER.h
+.DS_Store
